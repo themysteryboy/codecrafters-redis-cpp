@@ -13,8 +13,8 @@ int main(int argc, char **argv) {
   std::cout << std::unitbuf;
   std::cerr << std::unitbuf;
 
-  // server_fd == file descriptor->every process has one, so accepting one connection, u'll get fd + 1
-  // AF == Address Family
+  // server_fd == file descriptor->every process has one, so accepting one
+  // connection, u'll get fd + 1 AF == Address Family
   int server_fd = socket(AF_INET, SOCK_STREAM, 0);
   if (server_fd < 0) {
     std::cerr << "Failed to create server socket\n";
@@ -25,7 +25,8 @@ int main(int argc, char **argv) {
   // ensures that we don't run into 'Address already in use' errors
   // SOL == Socket Option Level; ADDR == Address
   int reuse = 1;
-  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) <
+      0) {
     std::cerr << "setsockopt failed\n";
     return 1;
   }
@@ -38,7 +39,8 @@ int main(int argc, char **argv) {
   server_addr.sin_port = htons(6379);
 
   // sockaddr is provided by sys which support both ipv4 and ipv6
-  if (bind(server_fd, (struct sockaddr *) &server_addr, sizeof(server_addr)) != 0) {
+  if (bind(server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) !=
+      0) {
     std::cerr << "Failed to bind to port 6379\n";
     return 1;
   }
@@ -55,23 +57,24 @@ int main(int argc, char **argv) {
 
   char buf[1024];
   int client_fd = socket(AF_INET, SOCK_STREAM, 0);
+
+  int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, (socklen_t *)&client_addr_len);
+  if (connect_id >= 0) {
+    std::cout << "Client connected\n";
+  } else {
+    std::cout << "Client failed to connect\n";
+  }
+
   while (true) {
-    int connect_id = accept(server_fd, (struct sockaddr *) &client_addr, (socklen_t *) &client_addr_len);
-    std::cout << connect_id << '\n';
-    if (connect_id >= 0) {
-      std::cout << "Client connected\n";
-      // func recv: read from what func accept return which is connect_id
-      int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
-      if (recv_cnt == 0) { // front port send FIN which is closed
-        close(client_fd);
-      } else {
-        const char *response = "+PONG\r\n";
-        send(connect_id, response, 7, 0);
-        // buf[recv_cnt] = '\0';
-        // printf("%s\n", buf);
-      }
+    // func recv: read from what func accept return which is connect_id
+    int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
+    if (recv_cnt == 0) { // front port send FIN which is closed
+      close(client_fd);
     } else {
-      break;
+      const char *response = "+PONG\r\n";
+      send(connect_id, response, 7, 0);
+      // buf[recv_cnt] = '\0';
+      // printf("%s\n", buf);
     }
   }
 
@@ -79,3 +82,4 @@ int main(int argc, char **argv) {
 
   return 0;
 }
+
