@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-void client(int client_fd, int connect_id) {
+void client(int connect_id) {
   char buf[1024];
 
   if (connect_id >= 0) {
@@ -23,7 +23,8 @@ void client(int client_fd, int connect_id) {
     // func recv: read from what func accept return which is connect_id
     int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
     if (recv_cnt == 0) { // front port send FIN which is closed
-      close(client_fd);
+      close(connect_id);
+      break;
     } else {
       const char *response = "+PONG\r\n";
       send(connect_id, response, 7, 0);
@@ -80,7 +81,6 @@ int main(int argc, char **argv) {
   std::cout << "Waiting for a client to connect...\n";
 
   // Client Side
-  int client_fd = socket(AF_INET, SOCK_STREAM, 0);
   int client_addr_len = sizeof(client_addr);
 
   std::vector<std::thread> clients;
@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
     if (connect_id <= 0) {
       break;
     } else {
-      clients.emplace_back(client, client_fd, connect_id);
+      clients.emplace_back(client, connect_id);
     }
   }
 
