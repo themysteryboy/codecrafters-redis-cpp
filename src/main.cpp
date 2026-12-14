@@ -13,16 +13,10 @@
 void client(int connect_id) {
   char buf[1024];
 
-  if (connect_id >= 0) {
-    std::cout << "Client connected\n";
-  } else {
-    std::cout << "Client failed to connect\n";
-  }
-
   while (true) {
     // func recv: read from what func accept return which is connect_id
     int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
-    if (recv_cnt == 0) { // front port send FIN which is closed
+    if (recv_cnt <= 0) { // front port send FIN which is closed
       close(connect_id);
       break;
     } else {
@@ -65,8 +59,7 @@ int main(int argc, char **argv) {
   server_addr.sin_port = htons(6379);
 
   // sockaddr is provided by sys which support both ipv4 and ipv6
-  if (bind(server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) !=
-      0) {
+  if (bind(server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) != 0) {
     std::cerr << "Failed to bind to port 6379\n";
     return 1;
   }
@@ -81,15 +74,16 @@ int main(int argc, char **argv) {
   std::cout << "Waiting for a client to connect...\n";
 
   // Client Side
-  int client_addr_len = sizeof(client_addr);
-
   std::vector<std::thread> clients;
 
   while (true) {
-    int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, (socklen_t *)&client_addr_len);
+    socklen_t client_addr_len = sizeof(client_addr);
+    int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
     if (connect_id <= 0) {
-      break;
+      std::cout << "Client failed to connect\n";
+      continue;
     } else {
+      std::cout << "Client connected\n";
       clients.emplace_back(client, connect_id);
     }
   }
