@@ -7,6 +7,31 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <thread>
+#include <vector>
+
+void client(int client_fd, int connect_id) {
+  char buf[1024];
+
+  if (connect_id >= 0) {
+    std::cout << "Client connected\n";
+  } else {
+    std::cout << "Client failed to connect\n";
+  }
+
+  while (true) {
+    // func recv: read from what func accept return which is connect_id
+    int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
+    if (recv_cnt == 0) { // front port send FIN which is closed
+      close(client_fd);
+    } else {
+      const char *response = "+PONG\r\n";
+      send(connect_id, response, 7, 0);
+      // buf[recv_cnt] = '\0';
+      // printf("%s\n", buf);
+    }
+  }
+}
 
 int main(int argc, char **argv) {
   // Flush after every std::cout / std::cerr
@@ -52,30 +77,25 @@ int main(int argc, char **argv) {
   }
 
   struct sockaddr_in client_addr;
-  int client_addr_len = sizeof(client_addr);
   std::cout << "Waiting for a client to connect...\n";
 
-  char buf[1024];
+  // Client Side
   int client_fd = socket(AF_INET, SOCK_STREAM, 0);
+  int client_addr_len = sizeof(client_addr);
 
-  int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, (socklen_t *)&client_addr_len);
-  if (connect_id >= 0) {
-    std::cout << "Client connected\n";
-  } else {
-    std::cout << "Client failed to connect\n";
-  }
+  std::vector<std::thread> clients;
 
   while (true) {
-    // func recv: read from what func accept return which is connect_id
-    int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
-    if (recv_cnt == 0) { // front port send FIN which is closed
-      close(client_fd);
+    int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, (socklen_t *)&client_addr_len);
+    if (connect_id <= 0) {
+      break;
     } else {
-      const char *response = "+PONG\r\n";
-      send(connect_id, response, 7, 0);
-      // buf[recv_cnt] = '\0';
-      // printf("%s\n", buf);
+      clients.emplace_back(client, client_fd, connect_id);
     }
+  }
+
+  for (auto &thread : clients) {
+    thread.join();
   }
 
   close(server_fd);
