@@ -11,20 +11,56 @@
 #include <vector>
 
 void client(int connect_id) {
-  char buf[1024];
-
   while (true) {
+    char buf[1024];
+    std::string inp[10]; // the input array
+
     // func recv: read from what func accept return which is connect_id
     int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
     if (recv_cnt <= 0) { // front port send FIN which is closed
       close(connect_id);
       break;
-    } else {
-      const char *response = "+PONG\r\n";
-      send(connect_id, response, 7, 0);
-      // buf[recv_cnt] = '\0';
-      // printf("%s\n", buf);
     }
+    buf[recv_cnt] = '\0';
+
+    int pos = 0, flg = 5, str_cnt = 0, cnt = 0;
+    while (pos < recv_cnt && flg >= 0) {
+      if (buf[pos] == '*') {
+        flg = buf[++pos] - '0';
+        pos += 2;
+      }
+
+      std::string _cnt;
+      if (buf[++pos] == '$') {
+        ++pos;
+        do {
+          _cnt += buf[pos];
+        } while (buf[++pos] != '\r');
+        str_cnt = std::stoi(_cnt);
+
+        // std::cout << "str_cnt: " << str_cnt << '\n';
+        ++pos;
+        for (int i = 1; i <= str_cnt; ++i) {
+          inp[cnt] += buf[pos + i];
+        }
+        pos += str_cnt;
+        --flg;
+        ++cnt;
+      }
+    }
+
+    std::string opt;
+    if (inp[0] == "ECHO") {
+      opt = "$" + std::to_string(inp[1].size()) + "\r\n" + inp[1] + "\r\n";
+      send(connect_id, opt.c_str(), opt.size(), 0);
+    }
+
+    const char *response = "+PONG\r\n";
+    if (inp[0] == "PING") {
+      send(connect_id, response, strlen(response), 0);
+    }
+
+    // printf("%s\n", buf);
   }
 }
 
