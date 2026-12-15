@@ -1,4 +1,5 @@
 #include <arpa/inet.h>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -10,8 +11,15 @@
 #include <thread>
 #include <vector>
 
+
 void client(int connect_id) {
   std::string name[100], ans[100];
+  int var_cnt = 0;
+  bool exp = false; // expiry
+
+  using namespace std::chrono;
+  auto start = steady_clock::now();
+  auto duration = milliseconds(2);
 
   while (true) {
     char buf[1024];
@@ -49,36 +57,58 @@ void client(int connect_id) {
       }
     }
 
-    // the ECHO command
+    // COMMAND: ECHO
     std::string opt;
     if (inp[0] == "ECHO") {
       opt = "$" + std::to_string(inp[1].size()) + "\r\n" + inp[1] + "\r\n";
       send(connect_id, opt.c_str(), opt.size(), 0);
     }
 
-    // the PING command
+    // COMMAND PING
     const char *response = "+PONG\r\n";
     if (inp[0] == "PING") {
       send(connect_id, response, strlen(response), 0);
     }
 
-    // TODO: the SET command
-    int var_cnt = 0;
+    // COMMAND: SET command
     if (inp[0] == "SET") {
       ans[var_cnt] = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
       name[var_cnt] = inp[1];
       ++var_cnt;
       send(connect_id, "+OK\r\n", 5, 0);
+
+      int time = 0;
+      if (inp[3] == "PX" || inp[3] == "pX" || inp[3] == "Px" || inp[3] == "px") {
+        exp = true;
+        time = std::stoi(inp[4]);
+        duration = milliseconds(time);
+      } else if (inp[3] == "EX" || inp[3] == "eX" || inp[3] == "Ex" || inp[3] == "ex") {
+        exp = true;
+        time = std::stoi(inp[4]);
+        duration = seconds(time);
+      }
     }
 
-    // TODO: the GET command
+    if (exp == true) {
+      auto elapsed = steady_clock::now() - start;
+      if (elapsed >= duration) {
+        name[var_cnt - 1].clear();
+        exp = false;
+      }
+    }
+
+    // COMMAND: GET
+    bool find_get = false;
     if (inp[0] == "GET") {
       for (int i = 0; i <= var_cnt; i++) {
         if (inp[1] == name[i]) {
           send(connect_id, ans[i].c_str(), ans[i].size(), 0);
-        } else {
-          send(connect_id, "$-1\r\n", 5, 0);
+          find_get = true;
+          break;
         }
+      }
+      if (find_get == false) {
+        send(connect_id, "$-1\r\n", 5, 0);
       }
     }
 
@@ -154,4 +184,3 @@ int main(int argc, char **argv) {
 
   return 0;
 }
-
