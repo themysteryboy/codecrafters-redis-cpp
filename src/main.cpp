@@ -11,6 +11,8 @@
 #include <vector>
 
 void client(int connect_id) {
+  std::string name[100], ans[100];
+
   while (true) {
     char buf[1024];
     std::string inp[10]; // the input array
@@ -38,26 +40,46 @@ void client(int connect_id) {
         } while (buf[++pos] != '\r');
         str_cnt = std::stoi(_cnt);
 
-        // std::cout << "str_cnt: " << str_cnt << '\n';
         ++pos;
         for (int i = 1; i <= str_cnt; ++i) {
           inp[cnt] += buf[pos + i];
         }
         pos += str_cnt;
-        --flg;
-        ++cnt;
+        --flg, ++cnt;
       }
     }
 
+    // the ECHO command
     std::string opt;
     if (inp[0] == "ECHO") {
       opt = "$" + std::to_string(inp[1].size()) + "\r\n" + inp[1] + "\r\n";
       send(connect_id, opt.c_str(), opt.size(), 0);
     }
 
+    // the PING command
     const char *response = "+PONG\r\n";
     if (inp[0] == "PING") {
       send(connect_id, response, strlen(response), 0);
+    }
+
+    // TODO: the SET command
+    int var_cnt = 0;
+    if (inp[0] == "SET") {
+      ans[var_cnt] = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
+      name[var_cnt] = inp[1];
+      ++var_cnt;
+      send(connect_id, "+OK\r\n", 5, 0);
+    }
+
+    // TODO: the GET command
+    if (inp[0] == "GET") {
+      for (int i = 0; i <= var_cnt; i++) {
+        if (inp[1] == name[i]) {
+          send(connect_id, ans[i].c_str(), ans[i].size(), 0);
+        } else {
+          send(connect_id, "$-1\r\n", 5, 0);
+        }
+      }
     }
 
     // printf("%s\n", buf);
