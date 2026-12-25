@@ -10,16 +10,88 @@
 #include <unistd.h>
 #include <thread>
 #include <vector>
+#include <map>
 
-
-void client(int connect_id) {
+struct ClientState {
   std::string name[100], ans[100];
   int var_cnt = 0;
-  bool exp = false; // expiry
+  bool exp = false;
+  std::chrono::milliseconds duration{2};
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+};
+
+void GET(const std::string inp[], int connect_id, ClientState& state) {
+  bool find_get = false;
+  if (inp[0] == "GET") {
+    for (int i = 0; i <= state.var_cnt; i++) {
+      if (inp[1] == state.name[i]) {
+        send(connect_id, state.ans[i].c_str(), state.ans[i].size(), 0);
+        find_get = true;
+        break;
+      }
+    }
+    if (find_get == false) {
+      send(connect_id, "$-1\r\n", 5, 0);
+    }
+  }
+}
+
+void SET(const std::string inp[], int connect_id, ClientState& state) {
+  using namespace std::chrono;
+
+  if (inp[0] == "SET") {
+    state.ans[state.var_cnt] = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
+    state.name[state.var_cnt] = inp[1];
+    ++state.var_cnt;
+    send(connect_id, "+OK\r\n", 5, 0);
+
+    int time = 0;
+    if (inp[3] == "PX" || inp[3] == "pX" || inp[3] == "Px" || inp[3] == "px") {
+      state.exp = true;
+      time = std::stoi(inp[4]);
+      state.duration = milliseconds(time);
+    } else if (inp[3] == "EX" || inp[3] == "eX" || inp[3] == "Ex" || inp[3] == "ex") {
+      state.exp = true;
+      time = std::stoi(inp[4]);
+      state.duration = seconds(time);
+    }
+  }
+
+  if (state.exp == true) {
+    auto elapsed = steady_clock::now() - state.start;
+    if (elapsed >= state.duration) {
+      state.name[state.var_cnt - 1].clear();
+      state.exp = false;
+    }
+  }
+}
+
+void PING(const std::string inp[], int connect_id) {
+  const char *response = "+PONG\r\n";
+  if (inp[0] == "PING") {
+    send(connect_id, response, strlen(response), 0);
+  }
+}
+
+void ECHO(const std::string inp[], int connect_id) {
+  std::string opt;
+  if (inp[0] == "ECHO") {
+    opt = "$" + std::to_string(inp[1].size()) + "\r\n" + inp[1] + "\r\n";
+    send(connect_id, opt.c_str(), opt.size(), 0);
+  }
+}
+
+void client(int connect_id) {
+  // Standarize the pamameter for SET command
+  ClientState state;
+
+  // COMMAND: RPUSH's variables
+  std::map<std::string, int> list;
+  int list_cnt;
 
   using namespace std::chrono;
-  auto start = steady_clock::now();
-  auto duration = milliseconds(2);
+  steady_clock::time_point start = std::chrono::steady_clock::now();
+  milliseconds duration = std::chrono::milliseconds(2);
 
   while (true) {
     char buf[1024];
@@ -33,6 +105,7 @@ void client(int connect_id) {
     }
     buf[recv_cnt] = '\0';
 
+    // parse the RESP input into inp[]
     int pos = 0, flg = 5, str_cnt = 0, cnt = 0;
     while (pos < recv_cnt && flg >= 0) {
       if (buf[pos] == '*') {
@@ -58,61 +131,21 @@ void client(int connect_id) {
     }
 
     // COMMAND: ECHO
-    std::string opt;
-    if (inp[0] == "ECHO") {
-      opt = "$" + std::to_string(inp[1].size()) + "\r\n" + inp[1] + "\r\n";
-      send(connect_id, opt.c_str(), opt.size(), 0);
-    }
+    ECHO(inp, connect_id);
 
     // COMMAND PING
-    const char *response = "+PONG\r\n";
-    if (inp[0] == "PING") {
-      send(connect_id, response, strlen(response), 0);
-    }
+    PING(inp, connect_id);
 
     // COMMAND: SET command
-    if (inp[0] == "SET") {
-      ans[var_cnt] = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
-      name[var_cnt] = inp[1];
-      ++var_cnt;
-      send(connect_id, "+OK\r\n", 5, 0);
-
-      int time = 0;
-      if (inp[3] == "PX" || inp[3] == "pX" || inp[3] == "Px" || inp[3] == "px") {
-        exp = true;
-        time = std::stoi(inp[4]);
-        duration = milliseconds(time);
-      } else if (inp[3] == "EX" || inp[3] == "eX" || inp[3] == "Ex" || inp[3] == "ex") {
-        exp = true;
-        time = std::stoi(inp[4]);
-        duration = seconds(time);
-      }
-    }
-
-    if (exp == true) {
-      auto elapsed = steady_clock::now() - start;
-      if (elapsed >= duration) {
-        name[var_cnt - 1].clear();
-        exp = false;
-      }
-    }
+    SET(inp, connect_id, state);
 
     // COMMAND: GET
-    bool find_get = false;
-    if (inp[0] == "GET") {
-      for (int i = 0; i <= var_cnt; i++) {
-        if (inp[1] == name[i]) {
-          send(connect_id, ans[i].c_str(), ans[i].size(), 0);
-          find_get = true;
-          break;
-        }
-      }
-      if (find_get == false) {
-        send(connect_id, "$-1\r\n", 5, 0);
-      }
-    }
+    GET(inp, connect_id, state);
 
-    // printf("%s\n", buf);
+    // COMMAND: RPUSH
+    if (inp[0] == "RPUSH") {
+      list.insert({inp[1], 1});
+    }
   }
 }
 
@@ -133,8 +166,7 @@ int main(int argc, char **argv) {
   // ensures that we don't run into 'Address already in use' errors
   // SOL == Socket Option Level; ADDR == Address
   int reuse = 1;
-  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) <
-      0) {
+  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
     std::cerr << "setsockopt failed\n";
     return 1;
   }
@@ -163,7 +195,6 @@ int main(int argc, char **argv) {
 
   // Client Side
   std::vector<std::thread> clients;
-
   while (true) {
     socklen_t client_addr_len = sizeof(client_addr);
     int connect_id = accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
@@ -172,7 +203,7 @@ int main(int argc, char **argv) {
       continue;
     } else {
       std::cout << "Client connected\n";
-      clients.emplace_back(client, connect_id);
+      clients.emplace_back(client, connect_id); // first parameter is the client funtion
     }
   }
 
