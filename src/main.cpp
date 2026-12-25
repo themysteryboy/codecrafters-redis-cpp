@@ -20,6 +20,12 @@ struct ClientState {
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 };
 
+// COMMAND: RPUSH
+struct List {
+  std::string name;
+  std::vector<std::string> content;
+};
+
 void GET(const std::string inp[], int connect_id, ClientState& state) {
   bool find_get = false;
   if (inp[0] == "GET") {
@@ -86,8 +92,8 @@ void client(int connect_id) {
   ClientState state;
 
   // COMMAND: RPUSH's variables
-  std::map<std::string, int> list;
-  int list_cnt;
+  // std::map<std::string, int> list;
+  // int list_cnt;
 
   using namespace std::chrono;
   steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -144,7 +150,11 @@ void client(int connect_id) {
 
     // COMMAND: RPUSH
     if (inp[0] == "RPUSH") {
-      list.insert({inp[1], 1});
+      List list;
+      list.name = inp[1];
+      list.content.push_back(inp[2]);
+      std::string list_cnt = ":" + std::to_string(list.content.size()) + "\r\n";
+      send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
     }
   }
 }
