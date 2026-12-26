@@ -265,6 +265,21 @@ void client(int connect_id) {
 
     // COMMAND: LLEN
     LLEN(inp, connect_id, lists);
+
+    // COMMAND: LPOP
+    if (inp[0] == "LPOP") {
+      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+          return item.name == inp[1];
+      });
+
+      if (it == lists.end() || it->content.empty()) {
+        send(connect_id, "$-1\r\n", 5, 0);
+      } else {
+        std::string list_ans = "$" + std::to_string(it->content.size()) + "\r\n" + *it->content.begin() + "\r\n";
+        send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+        it->content.erase(it->content.begin());
+      }
+    }
   }
 }
 
