@@ -11,6 +11,8 @@
 #include <thread>
 #include <vector>
 
+bool BLPOP = true;
+
 struct ClientState {
   std::string name[100], ans[100];
   int var_cnt = 0;
@@ -24,6 +26,9 @@ struct List {
   std::string name;
   std::vector<std::string> content;
 };
+
+// COMMAND: RPUSH's variables
+std::vector<List> lists;
 
 void LLEN(const std::string inp[], int connect_id, std::vector<List>& lists) {
   if (inp[0] == "LLEN") {
@@ -191,16 +196,13 @@ void ECHO(const std::string inp[], int connect_id) {
   }
 }
 
-void client(int connect_id) {
+void clients(int connect_id) {
   // Standarize the pamameter for SET command
   ClientState state;
 
   using namespace std::chrono;
   steady_clock::time_point start = std::chrono::steady_clock::now();
   milliseconds duration = std::chrono::milliseconds(2);
-
-  // COMMAND: RPUSH's variables
-  std::vector<List> lists;
 
   while (true) {
     std::string buf(1024, '\0');
@@ -298,6 +300,19 @@ void client(int connect_id) {
           }
         }
         send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+      }
+    }
+
+    // COMMAND: BLPOP
+    if (inp[0] == "BLPOP") {
+      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+          return item.name == inp[1];
+      });
+
+      if (it == lists.end()) {
+        lists.push_back(List{});
+        it = lists.end() - 1;
+        it->name = inp[1];
       }
     }
   }
