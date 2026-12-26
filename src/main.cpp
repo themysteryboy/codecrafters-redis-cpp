@@ -25,7 +25,21 @@ struct List {
   std::vector<std::string> content;
 };
 
-// COMMAND: LRANGE
+void LLEN(const std::string inp[], int connect_id, std::vector<List>& lists) {
+  if (inp[0] == "LLEN") {
+    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+        return item.name == inp[1];
+    });
+
+    if (it == lists.end()) {
+      send(connect_id, ":0\r\n", 4, 0);
+    } else {
+      std::string list_ans = ":" + std::to_string(it->content.size()) + "\r\n";
+      send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+    }
+  }
+}
+
 void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
   if (inp[0] == "LRANGE") {
     std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
@@ -64,7 +78,6 @@ void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
   }
 }
 
-// COMMAND: LPUSH
 void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
   if (inp[0] == "LPUSH") {
     // add content into the exist list using the lambda to check
@@ -91,7 +104,6 @@ void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
   }
 }
 
-// COMMAND: RPUSH
 void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
   if (inp[0] == "RPUSH") {
     // add content into the exist list using the lambda to check
@@ -192,7 +204,7 @@ void client(int connect_id) {
 
   while (true) {
     char buf[1024];
-    std::string inp[10]; // the input array
+    std::string inp[100]; // the input array
 
     // func recv: read from what func accept return which is connect_id
     int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
@@ -250,6 +262,9 @@ void client(int connect_id) {
 
     // COMMAND: LPUSH
     LPUSH(inp, connect_id, lists, inp_cnt);
+
+    // COMMAND: LLEN
+    LLEN(inp, connect_id, lists);
   }
 }
 
