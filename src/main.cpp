@@ -10,7 +10,6 @@
 #include <unistd.h>
 #include <thread>
 #include <vector>
-#include <map>
 
 struct ClientState {
   std::string name[100], ans[100];
@@ -91,13 +90,12 @@ void client(int connect_id) {
   // Standarize the pamameter for SET command
   ClientState state;
 
-  // COMMAND: RPUSH's variables
-  // std::map<std::string, int> list;
-  // int list_cnt;
-
   using namespace std::chrono;
   steady_clock::time_point start = std::chrono::steady_clock::now();
   milliseconds duration = std::chrono::milliseconds(2);
+
+  // COMMAND: RPUSH's variables
+  std::vector<List> lists;
 
   while (true) {
     char buf[1024];
@@ -150,10 +148,22 @@ void client(int connect_id) {
 
     // COMMAND: RPUSH
     if (inp[0] == "RPUSH") {
-      List list;
-      list.name = inp[1];
-      list.content.push_back(inp[2]);
-      std::string list_cnt = ":" + std::to_string(list.content.size()) + "\r\n";
+      // add content into the exist list using the lambda to check
+      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+        return item.name == inp[1];
+      });
+
+      if (it != lists.end()) {
+        it->content.push_back(inp[2]);
+      } else { // if non exist -> create
+        lists.push_back(List{});
+        it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
+        it->name = inp[1];
+        it->content.push_back(inp[2]);
+      }
+
+      // send to the client
+      std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
       send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
     }
   }
