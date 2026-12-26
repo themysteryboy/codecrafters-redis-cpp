@@ -25,6 +25,99 @@ struct List {
   std::vector<std::string> content;
 };
 
+// COMMAND: LRANGE
+void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
+  if (inp[0] == "LRANGE") {
+    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+      return item.name == inp[1];
+    });
+    int begin = std::stoi(inp[2]), end = std::stoi(inp[3]);
+
+    // non found or left indices is out of bound
+    if (it == lists.end() || (begin + 1) > static_cast<int>(it->content.size())) {
+      send(connect_id, "*0\r\n", 4, 0);
+    } else {
+      // check if the right indices are out of bounds
+      if ((end + 1) > static_cast<int>(it->content.size())) {
+        end = it->content.size() - 1;
+      }
+
+      // negative indices
+      if (begin < 0) {
+        begin += it->content.size();
+        if (begin < 0) {
+          begin = 0;
+        }
+      }
+      if (end < 0) {
+        end += it->content.size();
+      }
+
+      // assemble the RESP
+      std::string list_ans = "*" + std::to_string(end - begin + 1) + "\r\n";
+      std::cout << end << ' ' << begin << ' ' << (end - begin + 1) << '\n';
+      for (int i = begin; i <= end; i++) {
+        list_ans += "$" + std::to_string(it->content[i].size()) + "\r\n" + it->content[i] + "\r\n";
+      }
+      send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+    }
+  }
+}
+
+// COMMAND: LPUSH
+void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
+  if (inp[0] == "LPUSH") {
+    // add content into the exist list using the lambda to check
+    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+      return item.name == inp[1];
+    });
+
+    if (it != lists.end()) {
+      for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+        it->content.insert(it->content.begin(), inp[i]);
+      }
+    } else { // if non exist -> create
+      lists.push_back(List{});
+      it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
+      it->name = inp[1];
+      for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+        it->content.insert(it->content.begin(), inp[i]);
+      }
+    }
+
+    // send to the client
+    std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
+    send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
+  }
+}
+
+// COMMAND: RPUSH
+void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
+  if (inp[0] == "RPUSH") {
+    // add content into the exist list using the lambda to check
+    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+      return item.name == inp[1];
+    });
+
+    if (it != lists.end()) {
+      for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+        it->content.push_back(inp[i]);
+      }
+    } else { // if non exist -> create
+      lists.push_back(List{});
+      it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
+      it->name = inp[1];
+      for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+        it->content.push_back(inp[i]);
+      }
+    }
+
+    // send to the client
+    std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
+    send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
+  }
+}
+
 void GET(const std::string inp[], int connect_id, ClientState& state) {
   bool find_get = false;
   if (inp[0] == "GET") {
@@ -150,66 +243,13 @@ void client(int connect_id) {
     GET(inp, connect_id, state);
 
     // COMMAND: RPUSH
-    if (inp[0] == "RPUSH") {
-      // add content into the exist list using the lambda to check
-      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
-        return item.name == inp[1];
-      });
-
-      if (it != lists.end()) {
-        for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
-          it->content.push_back(inp[i]);
-        }
-      } else { // if non exist -> create
-        lists.push_back(List{});
-        it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
-        it->name = inp[1];
-        for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
-          it->content.push_back(inp[i]);
-        }
-      }
-
-      // send to the client
-      std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
-      send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
-    }
+    RPUSH(inp, connect_id, lists, inp_cnt);
 
     // COMMAND: LRANGE
-    if (inp[0] == "LRANGE") {
-      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
-        return item.name == inp[1];
-      });
-      int begin = std::stoi(inp[2]), end = std::stoi(inp[3]);
+    LRANGE(inp, connect_id, lists);
 
-      // non found or left indices is out of bound
-      if (it == lists.end() || (begin + 1) > static_cast<int>(it->content.size())) {
-        send(connect_id, "*0\r\n", 4, 0);
-      } else {
-        // check if the right indices are out of bounds
-        if ((end + 1) > static_cast<int>(it->content.size())) {
-          end = it->content.size() - 1;
-        }
-
-        // negative indices
-        if (begin < 0) {
-          begin += it->content.size();
-          if (begin < 0) {
-            begin = 0;
-          }
-        }
-        if (end < 0) {
-          end += it->content.size();
-        }
-
-        // assemble the RESP
-        std::string list_ans = "*" + std::to_string(end - begin + 1) + "\r\n";
-        std::cout << end << ' ' << begin << ' ' << (end - begin + 1) << '\n';
-        for (int i = begin; i <= end; i++) {
-          list_ans += "$" + std::to_string(it->content[i].size()) + "\r\n" + it->content[i] + "\r\n";
-        }
-        send(connect_id, list_ans.c_str(), list_ans.size(), 0);
-      }
-    }
+    // COMMAND: LPUSH
+    LPUSH(inp, connect_id, lists, inp_cnt);
   }
 }
 
