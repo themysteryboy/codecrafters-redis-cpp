@@ -197,6 +197,12 @@ void client(int connect_id) {
         }
         send(connect_id, list_ans.c_str(), list_ans.size(), 0);
       }
+
+      std::cout << begin << ' ' << end << '\n';
+
+      // negative indices
+      if (begin < 0 && end < 0) {
+      }
     }
   }
 }
