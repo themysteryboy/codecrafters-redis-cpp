@@ -173,6 +173,31 @@ void client(int connect_id) {
       std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
       send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
     }
+
+    // COMMAND: LRANGE
+    if (inp[0] == "LRANGE") {
+      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+        return item.name == inp[1];
+      });
+      int begin = std::stoi(inp[2]), end = std::stoi(inp[3]);
+
+      // non found or left indices is out of bound
+      if (it == lists.end() || (begin + 1) > it->content.size()) {
+        send(connect_id, "*0\r\n", 4, 0);
+      } else {
+        // check if the right indices are out of bounds
+        if ((end + 1) > it->content.size()) {
+          end = it->content.size() - 1;
+        }
+
+        // assemble the RESP
+        std::string list_ans = "*" + std::to_string(end - begin + 1) + "\r\n";
+        for (int i = begin; i <= end; i++) {
+          list_ans += "$" + std::to_string(it->content[i].size()) + "\r\n" + it->content[i] + "\r\n";
+        }
+        send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+      }
+    }
   }
 }
 
