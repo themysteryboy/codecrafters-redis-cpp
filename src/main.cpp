@@ -203,24 +203,26 @@ void client(int connect_id) {
   std::vector<List> lists;
 
   while (true) {
-    char buf[1024];
+    std::string buf(1024, '\0');
+    // TODO: make it to std::vector<string>
     std::string inp[100]; // the input array
 
     // func recv: read from what func accept return which is connect_id
-    int recv_cnt = recv(connect_id, buf, sizeof(buf) - 1, 0); // second parameter is where the message being copied to
+    int recv_cnt = recv(connect_id, &buf[0], buf.size(), 0); // second parameter is where the message being copied to
     if (recv_cnt <= 0) { // front port send FIN which is closed
       close(connect_id);
       break;
     }
-    buf[recv_cnt] = '\0';
 
     int inp_cnt = 0;
     // PARSE inp[]
     {
-      int pos = 0, flg = 5, str_cnt = 0;
+      int pos = 0, flg = 0, str_cnt = 0;
       while (pos < recv_cnt && flg >= 0) {
         if (buf[pos] == '*') {
-          flg = buf[++pos] - '0';
+          int p = buf.find("\r\n");
+          flg = std::stoi(buf.substr(pos + 1, p - 1));
+          pos = p - 1;
           pos += 2;
         }
 
@@ -272,12 +274,30 @@ void client(int connect_id) {
           return item.name == inp[1];
       });
 
+      int rmv_cnt = 1;
+      if (inp[2] != "") {
+        rmv_cnt = std::stoi(inp[2]);
+        if (rmv_cnt > static_cast<int>(it->content.size())) {
+          rmv_cnt = it->content.size(); // actually casting is unneeded
+        }
+      }
+
+      // TODO: potential optimization can be applied
       if (it == lists.end() || it->content.empty()) {
         send(connect_id, "$-1\r\n", 5, 0);
       } else {
-        std::string list_ans = "$" + std::to_string(it->content[0].size()) + "\r\n" + it->content[0] + "\r\n";
+        std::string list_ans;
+        if (rmv_cnt == 1) {
+          list_ans += "$" + std::to_string(it->content[0].size()) + "\r\n" + it->content[0] + "\r\n";
+          it->content.erase(it->content.begin());
+        } else {
+          list_ans += "*" + std::to_string(rmv_cnt) +  + "\r\n";
+          for (int i = 0; i < rmv_cnt; i++) {
+            list_ans += "$" + std::to_string(it->content[0].size()) + "\r\n" + it->content[0] + "\r\n";
+            it->content.erase(it->content.begin());
+          }
+        }
         send(connect_id, list_ans.c_str(), list_ans.size(), 0);
-        it->content.erase(it->content.begin());
       }
     }
   }
