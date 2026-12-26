@@ -182,26 +182,32 @@ void client(int connect_id) {
       int begin = std::stoi(inp[2]), end = std::stoi(inp[3]);
 
       // non found or left indices is out of bound
-      if (it == lists.end() || (begin + 1) > it->content.size()) {
+      if (it == lists.end() || (begin + 1) > static_cast<int>(it->content.size())) {
         send(connect_id, "*0\r\n", 4, 0);
       } else {
         // check if the right indices are out of bounds
-        if ((end + 1) > it->content.size()) {
+        if ((end + 1) > static_cast<int>(it->content.size())) {
           end = it->content.size() - 1;
+        }
+
+        // negative indices
+        if (begin < 0) {
+          begin += it->content.size();
+          if (begin < 0) {
+            begin = 0;
+          }
+        }
+        if (end < 0) {
+          end += it->content.size();
         }
 
         // assemble the RESP
         std::string list_ans = "*" + std::to_string(end - begin + 1) + "\r\n";
+        std::cout << end << ' ' << begin << ' ' << (end - begin + 1) << '\n';
         for (int i = begin; i <= end; i++) {
           list_ans += "$" + std::to_string(it->content[i].size()) + "\r\n" + it->content[i] + "\r\n";
         }
         send(connect_id, list_ans.c_str(), list_ans.size(), 0);
-      }
-
-      std::cout << begin << ' ' << end << '\n';
-
-      // negative indices
-      if (begin < 0 && end < 0) {
       }
     }
   }
