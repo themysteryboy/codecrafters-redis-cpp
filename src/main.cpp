@@ -109,28 +109,31 @@ void client(int connect_id) {
     }
     buf[recv_cnt] = '\0';
 
-    // parse the RESP input into inp[]
-    int pos = 0, flg = 5, str_cnt = 0, cnt = 0;
-    while (pos < recv_cnt && flg >= 0) {
-      if (buf[pos] == '*') {
-        flg = buf[++pos] - '0';
-        pos += 2;
-      }
-
-      std::string _cnt;
-      if (buf[++pos] == '$') {
-        ++pos;
-        do {
-          _cnt += buf[pos];
-        } while (buf[++pos] != '\r');
-        str_cnt = std::stoi(_cnt);
-
-        ++pos;
-        for (int i = 1; i <= str_cnt; ++i) {
-          inp[cnt] += buf[pos + i];
+    int inp_cnt = 0;
+    // PARSE inp[]
+    {
+      int pos = 0, flg = 5, str_cnt = 0;
+      while (pos < recv_cnt && flg >= 0) {
+        if (buf[pos] == '*') {
+          flg = buf[++pos] - '0';
+          pos += 2;
         }
-        pos += str_cnt;
-        --flg, ++cnt;
+
+        std::string _cnt;
+        if (buf[++pos] == '$') {
+          ++pos;
+          do {
+            _cnt += buf[pos];
+          } while (buf[++pos] != '\r');
+          str_cnt = std::stoi(_cnt);
+
+          ++pos;
+          for (int i = 1; i <= str_cnt; ++i) {
+            inp[inp_cnt] += buf[pos + i];
+          }
+          pos += str_cnt;
+          --flg, ++inp_cnt;
+        }
       }
     }
 
@@ -154,12 +157,16 @@ void client(int connect_id) {
       });
 
       if (it != lists.end()) {
-        it->content.push_back(inp[2]);
+        for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+          it->content.push_back(inp[i]);
+        }
       } else { // if non exist -> create
         lists.push_back(List{});
         it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
         it->name = inp[1];
-        it->content.push_back(inp[2]);
+        for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
+          it->content.push_back(inp[i]);
+        }
       }
 
       // send to the client
