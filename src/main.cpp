@@ -275,7 +275,7 @@ void client(int connect_id) {
       if (it == lists.end() || it->content.empty()) {
         send(connect_id, "$-1\r\n", 5, 0);
       } else {
-        std::string list_ans = "$" + std::to_string(it->content.size()) + "\r\n" + *it->content.begin() + "\r\n";
+        std::string list_ans = "$" + std::to_string(it->content[0].size()) + "\r\n" + it->content[0] + "\r\n";
         send(connect_id, list_ans.c_str(), list_ans.size(), 0);
         it->content.erase(it->content.begin());
       }
