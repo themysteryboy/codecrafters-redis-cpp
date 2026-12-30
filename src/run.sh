@@ -1,22 +1,18 @@
 python3 - <<'PY'
 import socket
-import select
 import time
 
-with socket.create_connection(('127.0.0.1', 6379)) as a, \
-     socket.create_connection(('127.0.0.1', 6379)) as b:
-    a.settimeout(6)
-    b.settimeout(6)
+with socket.create_connection(('127.0.0.1', 6379)) as a:
+    a.settimeout(3)
+    start = time.monotonic()
+    a.sendall(b'*3\r\n$5\r\nBLPOP\r\n$10\r\nstrawberry\r\n$3\r\n0.3\r\n')
+    response = a.recv(1024)
+    elapsed = time.monotonic() - start
 
-    # Client A: BLPOP fruits 5
-    a.sendall(b'*3\r\n$5\r\nBLPOP\r\n$6\r\nfruits\r\n$1\r\n5\r\n')
-    print('A: BLPOP fruits 5')
+    print('Response:', repr(response))
+    print('Elapsed:', elapsed, 'seconds')
 
-    assert not select.select([a], [], [], 1)[0], 'BLPOP did not block!'
-    print('A: blocked successfully')
-
-    # Client B: RPUSH fruits apple
-    b.sendall(b'*3\r\n$5\r\nRPUSH\r\n$6\r\nfruits\r\n$5\r\napple\r\n')
-    print('B: RPUSH response:', repr(b.recv(1024)))
-    print('A: BLPOP response:', repr(a.recv(1024)))
+    assert response == b'*-1\r\n', 'Wrong response!'
+    assert elapsed >= 0.3, 'Returned too early!'
+    print('Test passed!')
 PY

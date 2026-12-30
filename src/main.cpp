@@ -18,6 +18,13 @@ bool ready = false;
 std::mutex mtx;
 std::condition_variable cv;
 
+// COMMAND: BLPOP waiting queue
+struct WaitingQueue {
+  std::string list_name;
+  std::vector<int> id;
+};
+std::vector<WaitingQueue> waiting_queue;
+
 struct ClientState {
   std::string name[100], ans[100];
   int var_cnt = 0;
@@ -30,9 +37,9 @@ struct ClientState {
 struct List {
   std::string name;
   std::vector<std::string> content;
+  // TODO: use only this struct
+  std::vector<int> id;
 };
-
-// COMMAND: RPUSH's variables
 std::vector<List> lists;
 
 void LLEN(const std::string inp[], int connect_id, std::vector<List>& lists) {
@@ -137,11 +144,13 @@ void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
       std::unique_lock<std::mutex> lock(mtx);
       ready = true;
     }
-    cv.notify_one();
 
     // send to the client
     std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
     send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
+
+    cv.notify_all();
+
   }
 }
 
@@ -325,14 +334,57 @@ void client(int connect_id) {
         it->name = inp[1];
       }
 
+      float timeout = std::stof(inp[2]);
+      bool status = true;
+      std::string list_ans;
       std::unique_lock<std::mutex> lock(mtx);
-      if (it->content.empty()) {
-        cv.wait(lock, [] { return ready; });
-      }
-      std::string list_ans = "*2\r\n$" + std::to_string(it->name.size()) + "\r\n" + it->name +
-        "\r\n$" + std::to_string(it->content.begin()->size()) + "\r\n" + *it->content.begin() + "\r\n";
 
-      it->content.erase(it->content.begin());
+      // WaitingQueue check if element exists
+      std::vector<WaitingQueue>::iterator queue_it = find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) {
+          return item.list_name == inp[1];
+      });
+
+      if (queue_it == waiting_queue.end()) {
+        waiting_queue.push_back(WaitingQueue{});
+        queue_it = waiting_queue.end() - 1;
+      }
+
+      queue_it->list_name = inp[1];
+      queue_it->id.push_back(connect_id);
+
+      if (timeout < 1 && timeout != 0) {
+        status = cv.wait_for(lock, std::chrono::milliseconds((int)(timeout * 1000)), [&] {
+            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
+            return (!it->content.empty() && queue_it->id.front() == connect_id);
+        });
+      } else if (timeout > 1) {
+        status = cv.wait_for(lock, std::chrono::seconds((int)timeout), [&] {
+            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
+            return (!it->content.empty() && queue_it->id.front() == connect_id);
+        });
+      } else {
+        cv.wait(lock, [&] {
+            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
+            return (!it->content.empty() && queue_it->id.front() == connect_id);
+        });
+      }
+
+      if (status) {
+        list_ans = "*2\r\n$" + std::to_string(it->name.size()) + "\r\n" + it->name +
+          "\r\n$" + std::to_string(it->content.begin()->size()) + "\r\n" + *it->content.begin() + "\r\n";
+        it->content.erase(it->content.begin());
+      } else {
+        list_ans = "*-1\r\n";
+      }
+
+      {
+        auto queue_iterator = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
+        auto id_iterator = std::find(queue_iterator->id.begin(), queue_iterator->id.end(), connect_id);
+        queue_iterator->id.erase(id_iterator);
+      }
 
       send(connect_id, list_ans.c_str(), list_ans.size(), 0);
     }
