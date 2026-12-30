@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <netdb.h>
 #include <string>
 #include <sys/socket.h>
@@ -10,8 +11,12 @@
 #include <unistd.h>
 #include <thread>
 #include <vector>
+#include <condition_variable>
+#include <mutex>
 
-bool BLPOP = true;
+bool ready = false;
+std::mutex mtx;
+std::condition_variable cv;
 
 struct ClientState {
   std::string name[100], ans[100];
@@ -74,7 +79,6 @@ void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
 
       // assemble the RESP
       std::string list_ans = "*" + std::to_string(end - begin + 1) + "\r\n";
-      std::cout << end << ' ' << begin << ' ' << (end - begin + 1) << '\n';
       for (int i = begin; i <= end; i++) {
         list_ans += "$" + std::to_string(it->content[i].size()) + "\r\n" + it->content[i] + "\r\n";
       }
@@ -128,6 +132,12 @@ void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
         it->content.push_back(inp[i]);
       }
     }
+
+    {
+      std::unique_lock<std::mutex> lock(mtx);
+      ready = true;
+    }
+    cv.notify_one();
 
     // send to the client
     std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
@@ -196,7 +206,7 @@ void ECHO(const std::string inp[], int connect_id) {
   }
 }
 
-void clients(int connect_id) {
+void client(int connect_id) {
   // Standarize the pamameter for SET command
   ClientState state;
 
@@ -314,6 +324,17 @@ void clients(int connect_id) {
         it = lists.end() - 1;
         it->name = inp[1];
       }
+
+      std::unique_lock<std::mutex> lock(mtx);
+      if (it->content.empty()) {
+        cv.wait(lock, [] { return ready; });
+      }
+      std::string list_ans = "*2\r\n$" + std::to_string(it->name.size()) + "\r\n" + it->name +
+        "\r\n$" + std::to_string(it->content.begin()->size()) + "\r\n" + *it->content.begin() + "\r\n";
+
+      it->content.erase(it->content.begin());
+
+      send(connect_id, list_ans.c_str(), list_ans.size(), 0);
     }
   }
 }
