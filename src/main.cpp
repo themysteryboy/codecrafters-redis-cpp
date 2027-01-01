@@ -14,6 +14,10 @@
 #include <condition_variable>
 #include <mutex>
 
+// Entry ID
+std::string id_front = "0";
+int id_back = 0;
+
 // Lock & Wake
 // TODO: give other commands lock protection
 std::mutex mtx;
@@ -34,7 +38,8 @@ struct VL {
   std::string type;
 
   // COMMAND: XADD stream
-  std::string stream_id;
+  std::string stream_id_front;
+  int stream_id_back;
 
   // COOMMAND: SET expiry time
   bool exp = false;
@@ -424,16 +429,34 @@ void client(int connect_id) {
 
     // COMMAND: XADD
     if (inp[0] == "XADD") {
+      std::string ans;
       std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
           return item.name == inp[1];
       });
+
+      // ID REVIEW
+      int p = inp[2].find("-");
+      if (inp[2].substr(0, p) > id_front) {
+        id_front = inp[2].substr(0, p);
+      } else if (inp[2].substr(0, p) == id_front && std::stoi(inp[2].substr(p + 1, inp[2].size() + 1)) > id_back) {
+        id_back = std::stoi(inp[2].substr(p + 1, inp[2].size() + 1));
+      } else if (inp[2] == "0-0") {
+        ans = "-ERR The ID specified in XADD must be greater than 0-0\r\n";
+        send(connect_id, ans.c_str(), ans.size(), 0);
+        continue;
+      } else {
+        ans = "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n";
+        send(connect_id, ans.c_str(), ans.size(), 0);
+        continue;
+      }
 
       if (it == vl.end()) {
         vl.push_back(VL{});
         it = vl.end() - 1;
       }
 
-      it->stream_id = inp[2];
+      it->stream_id_front = inp[2].substr(0, p);
+      it->stream_id_back = std::stoi(inp[2].substr(p, inp[2].size()));
       it->name = inp[1];
       it->type = "stream";
 
@@ -444,7 +467,7 @@ void client(int connect_id) {
         it->content.push_back(x);
       }
 
-      std::string ans = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
+      ans = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
       send(connect_id, ans.c_str(), ans.size(), 0);
     }
   }
