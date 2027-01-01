@@ -14,7 +14,8 @@
 #include <condition_variable>
 #include <mutex>
 
-bool ready = false;
+// Lock & Wake
+// TODO: give other commands lock protection
 std::mutex mtx;
 std::condition_variable cv;
 
@@ -25,26 +26,27 @@ struct WaitingQueue {
 };
 std::vector<WaitingQueue> waiting_queue;
 
-struct ClientState {
-  std::string name[100], ans[100];
-  int var_cnt = 0;
+// Variables & Lists
+struct VL {
+  std::string name;
+  std::vector<std::string> content;
+
+  std::string type;
+
+  // COMMAND: XADD stream
+  std::string stream_id;
+
+  // COOMMAND: SET expiry time
   bool exp = false;
   std::chrono::milliseconds duration{2};
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 };
+std::vector<VL> vl;
 
-// COMMAND: RPUSH
-struct List {
-  std::string name;
-  std::vector<std::string> content;
-  // TODO: use only this struct
-  std::vector<int> id;
-};
-std::vector<List> lists;
-
-void LLEN(const std::string inp[], int connect_id, std::vector<List>& lists) {
+// COMMAND: LLEN
+void LLEN(const std::string inp[], int connect_id, std::vector<VL>& lists) {
   if (inp[0] == "LLEN") {
-    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+    std::vector<VL>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const VL& item) {
         return item.name == inp[1];
     });
 
@@ -57,9 +59,10 @@ void LLEN(const std::string inp[], int connect_id, std::vector<List>& lists) {
   }
 }
 
-void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
+// COMMAND: LRANGE
+void LRANGE(const std::string inp[], int connect_id, std::vector<VL>& lists) {
   if (inp[0] == "LRANGE") {
-    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+    std::vector<VL>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const VL& item) {
       return item.name == inp[1];
     });
     int begin = std::stoi(inp[2]), end = std::stoi(inp[3]);
@@ -94,10 +97,11 @@ void LRANGE(const std::string inp[], int connect_id, std::vector<List>& lists) {
   }
 }
 
-void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
+// COMMAND: LPUSH
+void LPUSH(const std::string inp[], int connect_id, std::vector<VL>& lists, int inp_cnt) {
   if (inp[0] == "LPUSH") {
     // add content into the exist list using the lambda to check
-    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+    std::vector<VL>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const VL& item) {
       return item.name == inp[1];
     });
 
@@ -106,7 +110,7 @@ void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
         it->content.insert(it->content.begin(), inp[i]);
       }
     } else { // if non exist -> create
-      lists.push_back(List{});
+      lists.push_back(VL{});
       it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
       it->name = inp[1];
       for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
@@ -120,10 +124,11 @@ void LPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
   }
 }
 
-void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, int inp_cnt) {
+// COMMAND: RPUSH(Lists)
+void RPUSH(const std::string inp[], int connect_id, std::vector<VL>& lists, int inp_cnt) {
   if (inp[0] == "RPUSH") {
     // add content into the exist list using the lambda to check
-    std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+    std::vector<VL>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const VL& item) {
       return item.name == inp[1];
     });
 
@@ -132,7 +137,7 @@ void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
         it->content.push_back(inp[i]);
       }
     } else { // if non exist -> create
-      lists.push_back(List{});
+      lists.push_back(VL{});
       it = lists.end() - 1; // .back() returns an reference while .end() returns an iterator
       it->name = inp[1];
       for (int i = 2, j = 0; j < inp_cnt - 2; i++, j++) {
@@ -140,66 +145,77 @@ void RPUSH(const std::string inp[], int connect_id, std::vector<List>& lists, in
       }
     }
 
-    {
-      std::unique_lock<std::mutex> lock(mtx);
-      ready = true;
-    }
+    // TODO: type need to change when: XADD command
+    it->type = "string";
 
     // send to the client
     std::string list_cnt = ":" + std::to_string(it->content.size()) + "\r\n";
     send(connect_id, list_cnt.c_str(), list_cnt.size(), 0);
 
     cv.notify_all();
-
   }
 }
 
-void GET(const std::string inp[], int connect_id, ClientState& state) {
-  bool find_get = false;
+// COMMAND: GET
+void GET(const std::string inp[], int connect_id) {
   if (inp[0] == "GET") {
-    for (int i = 0; i <= state.var_cnt; i++) {
-      if (inp[1] == state.name[i]) {
-        send(connect_id, state.ans[i].c_str(), state.ans[i].size(), 0);
-        find_get = true;
-        break;
-      }
-    }
-    if (find_get == false) {
+    std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
+      return item.name == inp[1];
+    });
+
+    if (it == vl.end()) {
       send(connect_id, "$-1\r\n", 5, 0);
+    } else {
+      std::string ans = "$" + std::to_string(it->content.front().size()) + "\r\n" + it->content.front() + "\r\n";
+      send(connect_id, ans.c_str(), ans.size(), 0);
     }
   }
 }
 
-void SET(const std::string inp[], int connect_id, ClientState& state) {
+// COMMAND: SET(Variables)
+void SET(const std::string inp[], int connect_id) {
   using namespace std::chrono;
 
+  std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
+    return item.name == inp[1];
+  });
+
   if (inp[0] == "SET") {
-    state.ans[state.var_cnt] = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
-    state.name[state.var_cnt] = inp[1];
-    ++state.var_cnt;
+
+    if (it == vl.end()) {
+      vl.push_back(VL{});
+      it = vl.end() - 1;
+      it->name = inp[1];
+    }
+
+    it->content.push_back(inp[2]);
+    // TODO: type need to change when: XADD command
+    it->type = "string";
+
     send(connect_id, "+OK\r\n", 5, 0);
 
     int time = 0;
     if (inp[3] == "PX" || inp[3] == "pX" || inp[3] == "Px" || inp[3] == "px") {
-      state.exp = true;
+      it->exp = true;
       time = std::stoi(inp[4]);
-      state.duration = milliseconds(time);
+      it->duration = milliseconds(time);
     } else if (inp[3] == "EX" || inp[3] == "eX" || inp[3] == "Ex" || inp[3] == "ex") {
-      state.exp = true;
+      it->exp = true;
       time = std::stoi(inp[4]);
-      state.duration = seconds(time);
+      it->duration = seconds(time);
     }
   }
 
-  if (state.exp == true) {
-    auto elapsed = steady_clock::now() - state.start;
-    if (elapsed >= state.duration) {
-      state.name[state.var_cnt - 1].clear();
-      state.exp = false;
+  if (it != vl.end() && it->exp == true) {
+    auto elapsed = steady_clock::now() - it->start;
+    if (elapsed >= it->duration) {
+      vl.erase(it);
+      it->exp = false;
     }
   }
 }
 
+// COMMAND: PING
 void PING(const std::string inp[], int connect_id) {
   const char *response = "+PONG\r\n";
   if (inp[0] == "PING") {
@@ -207,6 +223,7 @@ void PING(const std::string inp[], int connect_id) {
   }
 }
 
+// COMMAND: ECHO
 void ECHO(const std::string inp[], int connect_id) {
   std::string opt;
   if (inp[0] == "ECHO") {
@@ -216,9 +233,6 @@ void ECHO(const std::string inp[], int connect_id) {
 }
 
 void client(int connect_id) {
-  // Standarize the pamameter for SET command
-  ClientState state;
-
   using namespace std::chrono;
   steady_clock::time_point start = std::chrono::steady_clock::now();
   milliseconds duration = std::chrono::milliseconds(2);
@@ -272,26 +286,26 @@ void client(int connect_id) {
     PING(inp, connect_id);
 
     // COMMAND: SET command
-    SET(inp, connect_id, state);
+    SET(inp, connect_id);
 
     // COMMAND: GET
-    GET(inp, connect_id, state);
+    GET(inp, connect_id);
 
     // COMMAND: RPUSH
-    RPUSH(inp, connect_id, lists, inp_cnt);
+    RPUSH(inp, connect_id, vl, inp_cnt);
 
     // COMMAND: LRANGE
-    LRANGE(inp, connect_id, lists);
+    LRANGE(inp, connect_id, vl);
 
     // COMMAND: LPUSH
-    LPUSH(inp, connect_id, lists, inp_cnt);
+    LPUSH(inp, connect_id, vl, inp_cnt);
 
     // COMMAND: LLEN
-    LLEN(inp, connect_id, lists);
+    LLEN(inp, connect_id, vl);
 
     // COMMAND: LPOP
     if (inp[0] == "LPOP") {
-      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+      std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
           return item.name == inp[1];
       });
 
@@ -304,7 +318,7 @@ void client(int connect_id) {
       }
 
       // TODO: potential optimization can be applied
-      if (it == lists.end() || it->content.empty()) {
+      if (it == vl.end() || it->content.empty()) {
         send(connect_id, "$-1\r\n", 5, 0);
       } else {
         std::string list_ans;
@@ -324,20 +338,21 @@ void client(int connect_id) {
 
     // COMMAND: BLPOP
     if (inp[0] == "BLPOP") {
-      std::vector<List>::iterator it = find_if(lists.begin(), lists.end(), [&inp](const List& item) {
+      std::unique_lock<std::mutex> lock(mtx);
+
+      std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
           return item.name == inp[1];
       });
 
-      if (it == lists.end()) {
-        lists.push_back(List{});
-        it = lists.end() - 1;
+      if (it == vl.end()) {
+        vl.push_back(VL{});
+        it = vl.end() - 1;
         it->name = inp[1];
       }
 
       float timeout = std::stof(inp[2]);
       bool status = true;
       std::string list_ans;
-      std::unique_lock<std::mutex> lock(mtx);
 
       // WaitingQueue check if element exists
       std::vector<WaitingQueue>::iterator queue_it = find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) {
@@ -354,19 +369,19 @@ void client(int connect_id) {
 
       if (timeout < 1 && timeout != 0) {
         status = cv.wait_for(lock, std::chrono::milliseconds((int)(timeout * 1000)), [&] {
-            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            it = std::find_if(vl.begin(), vl.end(), [&inp](const VL& item) { return item.name == inp[1]; });
             queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
             return (!it->content.empty() && queue_it->id.front() == connect_id);
         });
-      } else if (timeout > 1) {
+      } else if (timeout >= 1) {
         status = cv.wait_for(lock, std::chrono::seconds((int)timeout), [&] {
-            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            it = std::find_if(vl.begin(), vl.end(), [&inp](const VL& item) { return item.name == inp[1]; });
             queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
             return (!it->content.empty() && queue_it->id.front() == connect_id);
         });
       } else {
         cv.wait(lock, [&] {
-            it = std::find_if(lists.begin(), lists.end(), [&inp](const List& item) { return item.name == inp[1]; });
+            it = std::find_if(vl.begin(), vl.end(), [&inp](const VL& item) { return item.name == inp[1]; });
             queue_it = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
             return (!it->content.empty() && queue_it->id.front() == connect_id);
         });
@@ -384,9 +399,53 @@ void client(int connect_id) {
         auto queue_iterator = std::find_if(waiting_queue.begin(), waiting_queue.end(), [&inp](const WaitingQueue& item) { return item.list_name == inp[1]; });
         auto id_iterator = std::find(queue_iterator->id.begin(), queue_iterator->id.end(), connect_id);
         queue_iterator->id.erase(id_iterator);
+        lock.unlock();
+        cv.notify_all();
       }
 
       send(connect_id, list_ans.c_str(), list_ans.size(), 0);
+    }
+
+    // COMMAND: TYPE
+    if (inp[0] == "TYPE") {
+      std::string ans;
+      std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
+        return item.name == inp[1];
+      });
+
+      if (it == vl.end()) {
+        ans = "+none\r\n";
+      } else {
+        ans = "+" + it->type + "\r\n";
+      }
+
+      send(connect_id, ans.c_str(), ans.size(), 0);
+    }
+
+    // COMMAND: XADD
+    if (inp[0] == "XADD") {
+      std::vector<VL>::iterator it = find_if(vl.begin(), vl.end(), [&inp](const VL& item) {
+          return item.name == inp[1];
+      });
+
+      if (it == vl.end()) {
+        vl.push_back(VL{});
+        it = vl.end() - 1;
+      }
+
+      it->stream_id = inp[2];
+      it->name = inp[1];
+      it->type = "stream";
+
+      for (auto& x : inp) {
+        if (x == inp[0] || x == inp[1] || x == inp[2]) {
+          continue;
+        }
+        it->content.push_back(x);
+      }
+
+      std::string ans = "$" + std::to_string(inp[2].size()) + "\r\n" + inp[2] + "\r\n";
+      send(connect_id, ans.c_str(), ans.size(), 0);
     }
   }
 }
